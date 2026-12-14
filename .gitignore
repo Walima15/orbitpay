@@ -1,0 +1,30 @@
+# Rust's output directory
+target
+
+# Local settings
+.soroban
+.stellar
+
+# secrets & env
+.env
+.env.local
+.env*.local
+**/.env.local
+*.pem
+*.key
+
+# build
+target/
+web/node_modules/
+web/.next/
+web/out/
+
+# deploy tooling & all env files (added before first push)
+node_modules/
+.next/
+.netlify/
+**/.netlify/
+.env*
+**/.env*
+*.pem
+*.key
