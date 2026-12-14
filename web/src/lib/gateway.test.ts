@@ -1,4 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { mkdtemp, rm } from "fs/promises";
+import { tmpdir } from "os";
+import path from "path";
 import { buildPaymentRequired, extractPaymentHeaders } from "./gateway";
 import type { Tool } from "./types";
 
@@ -91,5 +94,41 @@ describe("authorizeGatewayAccess", () => {
     if (!res.authorized) {
       expect(res.status).toBe(403);
     }
+  });
+
+  it("rejects a second use of the same receipt with 409 receipt already used", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "orbitpay-consumed-test-"));
+    process.env.ORBITPAY_CONSUMED_DIR = dir;
+    process.env.ORBITPAY_FORCE_FS = "true";
+    vi.doMock("./soroban", () => ({
+      verifyCallReceipt: vi.fn(async () => ({
+        ok: true,
+        receipt: {
+          call_id: 7,
+          tool_id: 1,
+          payer: "GPAYER",
+          provider: "GPROV",
+          amount: "500000",
+          request_hash: "00",
+          timestamp: 0,
+        },
+      })),
+    }));
+    const { authorizeGatewayAccess } = await import("./gateway");
+    const first = await authorizeGatewayAccess({ tool, callId: 7, txHash: "c".repeat(64) });
+    expect(first.authorized).toBe(true);
+
+    const second = await authorizeGatewayAccess({ tool, callId: 7, txHash: "c".repeat(64) });
+    expect(second.authorized).toBe(false);
+    if (!second.authorized) {
+      expect(second.status).toBe(409);
+      expect((second.body as { error: string }).error).toBe("receipt_already_used");
+      expect((second.body as { reason: string }).reason).toMatch(/receipt already used/);
+    }
+
+    // A different receipt is unaffected.
+    const other = await authorizeGatewayAccess({ tool, callId: 8, txHash: "d".repeat(64) });
+    expect(other.authorized).toBe(true);
+    await rm(dir, { recursive: true, force: true });
   });
 });

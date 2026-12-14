@@ -1,6 +1,7 @@
 import { ORBITPAY, stroopsToXlm } from "./config";
 import type { PaymentRequired, Tool } from "./types";
 import { verifyCallReceipt } from "./soroban";
+import { claimReceipt } from "./consumed";
 
 export function buildPaymentRequired(tool: Tool): PaymentRequired {
   return {
@@ -41,7 +42,11 @@ export async function authorizeGatewayAccess(opts: {
   txHash: string | null;
 }): Promise<
   | { authorized: true; receipt: Awaited<ReturnType<typeof verifyCallReceipt>> & { ok: true } }
-  | { authorized: false; status: 402 | 403; body: PaymentRequired | { error: string; reason: string } }
+  | {
+      authorized: false;
+      status: 402 | 403 | 409 | 503;
+      body: PaymentRequired | { error: string; reason: string };
+    }
 > {
   if (opts.callId == null || !opts.txHash) {
     return {
@@ -64,6 +69,30 @@ export async function authorizeGatewayAccess(opts: {
       body: {
         error: "invalid_payment",
         reason: verified.reason,
+      },
+    };
+  }
+
+  // Single use: the first gateway call with this receipt claims it; any later
+  // use of the same call id is rejected.
+  const claim = await claimReceipt(opts.callId);
+  if (claim === "already_used") {
+    return {
+      authorized: false,
+      status: 409,
+      body: {
+        error: "receipt_already_used",
+        reason: `receipt already used: call id ${opts.callId} has already unlocked a gateway call. Make a new pay_for_call payment for another call.`,
+      },
+    };
+  }
+  if (claim === "unavailable") {
+    return {
+      authorized: false,
+      status: 503,
+      body: {
+        error: "receipt_store_unavailable",
+        reason: "Could not confirm receipt usage. Please retry shortly; your receipt has not been consumed.",
       },
     };
   }
